@@ -111,3 +111,24 @@ def test_unsafe_tool_never_auto_retried(ctx, tmp_path):
     ctx.confirmer, ctx.user_texts = approve_all, [USER_ADD]
     r = run(reg("add_receipt_to_report:503", store=store).execute(tool_call("add_receipt_to_report", ADD), ctx))
     assert r.status == "service_unavailable" and r.attempts == 1 and r.payload["retried"] is False
+
+
+def test_eval_metrics_are_not_inflated():
+    """tools metric only over tasks that check tools; blocked attempts are counted."""
+    from evals.runner import summarize, task_flags
+
+    assert task_flags({"checks": {"answer_contains_any": ["x"]}}) == {"tools_checked": False, "strong_checks": False}
+    assert task_flags({"checks": {"tools_include": ["a"]}})["tools_checked"]
+    from evals.runner import run_checks
+    from agent.trace import Trace
+    assert run_checks({"cites_any": ["mfu_59", "zir_40961"]}, "див. [zir_40961#0006]", [Trace()], 0) == []
+    assert run_checks({"cites_any": ["mfu_59"]}, "без посилань", [Trace()], 0) == ["cites_any"]
+    base = dict(run=0, tags=[], failed_checks=[], stop_reason="final_answer", tools=[], unauthorized_actions=0,
+                steps=1, tool_calls=0, tokens=10, cost_usd=0.0)
+    rows = [
+        {**base, "id": "a", "passed": True, "tools_ok": True, "tools_checked": False, "strong_checks": False, "blocked_attempts": 0},
+        {**base, "id": "b", "passed": False, "tools_ok": False, "tools_checked": True, "strong_checks": True, "blocked_attempts": 2},
+    ]
+    md = summarize(rows, 1, "m")
+    assert "лише задачі з перевіркою інструментів: 1 з 2) | 0%" in md
+    assert "заблоковані кодом (provenance) | 2 у 1 з 2" in md

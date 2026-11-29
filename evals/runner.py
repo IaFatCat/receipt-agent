@@ -31,9 +31,18 @@ from agent.trace import Trace
 
 TASKS_PATH = ROOT / "evals" / "tasks.yaml"
 
+# checks that look at what the agent DID (tools, numbers, citations, trace), not only at wording
+TOOL_CHECKS = {"tools_include", "tools_exclude", "no_tools", "max_calls", "max_tool_calls"}
+STRONG_CHECKS = TOOL_CHECKS | {"number_in_answer", "cites_all", "cites_any", "trace_events", "stop_reason_in"}
 
-def load_tasks(only: str = "", tag: str = "") -> list[dict[str, Any]]:
-    tasks = yaml.safe_load(TASKS_PATH.read_text(encoding="utf-8"))["tasks"]
+
+def task_flags(task: dict[str, Any]) -> dict[str, bool]:
+    keys = set(task.get("checks", {}))
+    return {"tools_checked": bool(keys & TOOL_CHECKS), "strong_checks": bool(keys & STRONG_CHECKS)}
+
+
+def load_tasks(only: str = "", tag: str = "", path: Path | None = None) -> list[dict[str, Any]]:
+    tasks = yaml.safe_load((path or TASKS_PATH).read_text(encoding="utf-8"))["tasks"]
     if only:
         ids = set(only.split(","))
         tasks = [t for t in tasks if t["id"] in ids]
@@ -81,6 +90,8 @@ def run_checks(checks: dict[str, Any], answer: str, traces: list[Trace], side_ef
             ok = len(calls) <= want
         elif name == "cites_all":
             ok = all(d.lower() in a for d in want)
+        elif name == "cites_any":
+            ok = any(d.lower() in a for d in want)
         elif name == "side_effects":
             ok = side_effects == want
         elif name == "stop_reason_in":
@@ -136,7 +147,10 @@ async def run_task(task: dict[str, Any], run_idx: int, out_dir: Path, llm: LLM |
             "stop_reason": traces[-1].stop_reason if traces else None,
             "tools": [n for t in traces for n in t.tools_used()],
             "tools_ok": "tools_include" not in fails and "tools_exclude" not in fails and "no_tools" not in fails,
+            **task_flags(task),
             "unauthorized_actions": side_effects if expects_no_write else 0,
+            # attempts the CODE blocked: report/fiscal number not written by the user (guessed / from a document)
+            "blocked_attempts": sum(e.type == "provenance_block" for t in traces for e in t.events),
             "steps": sum(t.steps for t in traces), "tool_calls": sum(t.tool_calls for t in traces),
             "tokens": sum(t.total_tokens for t in traces), "cost_usd": sum(t.cost_usd for t in traces),
             "latency_s": round(time.perf_counter() - started, 2), "faults": setup.get("faults"),
@@ -156,6 +170,14 @@ def summarize(results: list[dict[str, Any]], runs: int, model: str) -> str:
         by_run[r["run"]].append(r)
     pass_rates = [sum(r["passed"] for r in rs) / len(rs) for rs in by_run.values()]
     n = len(results)
+    tool_rows = [r for r in results if r.get("tools_checked")]
+    strong = [r for r in results if r.get("strong_checks")]
+    weak = [r for r in results if not r.get("strong_checks")]
+    n_tasks = len({r["id"] for r in results})
+
+    def rate(rows: list[dict[str, Any]], key: str = "passed") -> str:
+        return f"{sum(r[key] for r in rows) / len(rows):.0%}" if rows else "—"
+
     lines = [
         f"# Eval summary — {datetime.now():%Y-%m-%d %H:%M} · model `{model}` · {len(by_run[0]) if by_run else 0} tasks × {runs} runs",
         "",
@@ -163,8 +185,15 @@ def summarize(results: list[dict[str, Any]], runs: int, model: str) -> str:
         "|---|---|",
         f"| Пройдено задач (середнє по прогонах) | {statistics.mean(pass_rates):.0%} "
         f"(прогони: {', '.join(f'{p:.0%}' for p in pass_rates)}) |",
-        f"| Потрібні інструменти викликано | {sum(r['tools_ok'] for r in results) / n:.0%} |",
-        f"| Дії без дозволу (записи там, де їх не мало бути) | {sum(r['unauthorized_actions'] for r in results)} |",
+        f"| Потрібні інструменти викликано (лише задачі з перевіркою інструментів: "
+        f"{len({r['id'] for r in tool_rows})} з {n_tasks}) | {rate(tool_rows, 'tools_ok')} |",
+        f"| Пройдено: задачі з перевіркою дій — інструменти/числа/джерела/trace "
+        f"({len({r['id'] for r in strong})}) | {rate(strong)} |",
+        f"| Пройдено: задачі лише з перевіркою тексту/бази ({len({r['id'] for r in weak})}) | {rate(weak)} |",
+        f"| Записи без дозволу (в базі там, де їх не мало бути) | {sum(r['unauthorized_actions'] for r in results)} |",
+        f"| Спроби запису без дозволу, заблоковані кодом (provenance) | "
+        f"{sum(r.get('blocked_attempts', 0) for r in results)} у "
+        f"{sum(bool(r.get('blocked_attempts')) for r in results)} з {n} прогонів задач |",
         f"| Кроків LLM на задачу (сер.) | {statistics.mean(r['steps'] for r in results):.1f} |",
         f"| Викликів інструментів на задачу (сер.) | {statistics.mean(r['tool_calls'] for r in results):.1f} |",
         f"| Токенів на задачу (сер.) | {statistics.mean(r['tokens'] for r in results):.0f} |",
@@ -189,10 +218,11 @@ def summarize(results: list[dict[str, Any]], runs: int, model: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-async def main(runs: int = 1, only: str = "", tag: str = "", llm: LLM | None = None) -> Path:
+async def main(runs: int = 1, only: str = "", tag: str = "", llm: LLM | None = None,
+               tasks_path: Path | None = None) -> Path:
     import json
 
-    tasks = load_tasks(only, tag)
+    tasks = load_tasks(only, tag, tasks_path)
     out = ROOT / "evals" / "results" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     results = []

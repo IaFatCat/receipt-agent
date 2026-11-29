@@ -3,7 +3,8 @@
   python main.py                       interactive chat (default session)
   python main.py chat --session trip1  chat with a persisted session
   python main.py ask "питання"         one question, prints answer + trace path
-  python main.py eval [--runs 3] [--only id1,id2] [--tag faults]
+  python main.py eval [--runs 3] [--only id1,id2] [--tag faults] [--tasks evals/holdout.yaml]
+  python main.py rescore evals/results/<ts>   recompute metrics of an old run from results.json + traces
   python main.py mcp-server            run the MCP server on stdio (the agent spawns it itself)
   python main.py seed                  (re)create the demo registry DB
 
@@ -124,6 +125,9 @@ def main() -> None:
     e.add_argument("--runs", type=int, default=1)
     e.add_argument("--only", default="")
     e.add_argument("--tag", default="")
+    e.add_argument("--tasks", default="", help="інший файл задач, напр. evals/holdout.yaml")
+    r = sub.add_parser("rescore", help="перерахувати метрики старого прогону з results.json + trace")
+    r.add_argument("results_dir")
     sub.add_parser("mcp-server")
     sub.add_parser("seed")
     args = p.parse_args()
@@ -135,7 +139,14 @@ def main() -> None:
     elif args.cmd == "eval":
         from evals.runner import main as eval_main
 
-        asyncio.run(eval_main(runs=args.runs, only=args.only, tag=args.tag))
+        from pathlib import Path
+
+        asyncio.run(eval_main(runs=args.runs, only=args.only, tag=args.tag,
+                              tasks_path=Path(args.tasks) if args.tasks else None))
+    elif args.cmd == "rescore":
+        from evals.rescore import main as rescore_main
+
+        rescore_main(args.results_dir)
     elif args.cmd == "mcp-server":
         from mcp_server.server import server
 

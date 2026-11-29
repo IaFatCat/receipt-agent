@@ -9,6 +9,7 @@
 #   number_in_answer           number with tolerance (spaces/commas normalised)
 #   tools_include / tools_exclude / no_tools / max_calls {tool: n} / max_tool_calls
 #   cites_all [doc_id]         doc_id (prefix of a cited chunk_id) present in the answer
+#   cites_any [doc_id]         at least one of them present
 #   side_effects               exact number of rows written to reports.db
 #   stop_reason_in [..]
 #   trace_events [..]          event types that must appear in the trace (schema_error, access_denied ...)
