@@ -7,3 +7,4 @@ data/*
 !data/.gitkeep
 traces/
 evals/feedback_candidates.jsonl
+.vscode/
