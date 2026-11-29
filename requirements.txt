@@ -1,0 +1,11 @@
+# agent + MCP
+openai>=1.40,<3
+mcp==2.3.0
+pydantic>=2.12,<3
+PyYAML>=6.0
+python-dotenv>=1.0
+pytest>=8.0
+# block-2 retrieval (receipt-rag, sibling folder ../receipt-rag) is imported from RECEIPT_RAG_PATH; its deps:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r ../receipt-rag/requirements-models.txt
+# CI and unit tests use RAG_BACKEND=builtin and need none of them.
